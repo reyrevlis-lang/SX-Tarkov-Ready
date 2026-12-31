@@ -12,7 +12,7 @@ using Microsoft.Win32;
 namespace SX {
 static class Core {
   internal const string SteamUri="steam://run/3932890";
-  internal static readonly string[] Optional={"chrome","msedge","firefox","opera","brave","browser","Spotify","EpicGamesLauncher","Battle.net","GOG Galaxy","Teams","ms-teams","slack"};
+  internal static readonly string[] Optional={"chrome","msedge","firefox","opera","brave","browser","Spotify"};
   [StructLayout(LayoutKind.Sequential)] internal struct Memory { public uint Size,Load; public ulong Total,Available,TotalPage,AvailablePage,TotalVirtual,AvailableVirtual,Extended; }
   [DllImport("kernel32.dll",SetLastError=true)] static extern bool GlobalMemoryStatusEx(ref Memory m);
   internal static Memory ReadMemory(){ var m=new Memory(); m.Size=(uint)Marshal.SizeOf(typeof(Memory)); if(!GlobalMemoryStatusEx(ref m)) throw new InvalidOperationException("RAM unavailable"); return m; }
@@ -52,18 +52,18 @@ static class Core {
   }
   internal static bool SelfTest(){
     var m=ReadMemory();
-    return m.Total>0 && m.Available<=m.Total && Allowed("CHROME") && !Allowed("Discord") && !Allowed("steam") && !Allowed("BEService") && !Allowed("EscapeFromTarkov") && CloseChosen(new string[]{"Discord","steam","BEService","EscapeFromTarkov"})==0 && Apps()!=null && SteamUri=="steam://run/3932890";
+    return m.Total>0 && m.Available<=m.Total && Allowed("CHROME") && !Allowed("Discord") && !Allowed("steam") && !Allowed("BEService") && !Allowed("EscapeFromTarkov") && !Allowed("Teams") && !Allowed("EpicGamesLauncher") && !Allowed("slack") && CloseChosen(new string[]{"Discord","steam","BEService","EscapeFromTarkov"})==0 && Apps()!=null && SteamUri=="steam://run/3932890";
   }
 }
 sealed class MainWindow:Form {
   readonly Color Bg=Color.FromArgb(19,22,27), Card=Color.FromArgb(29,35,43), Ink=Color.FromArgb(230,235,239), Muted=Color.FromArgb(151,168,181), Accent=Color.FromArgb(93,220,181);
-  Label ram, disk, status; ProgressBar meter; CheckedListBox list; Timer timer; ulong before; bool dragging; Point anchor;
+  Label ram, disk, status; ProgressBar meter; ListBox list; Timer timer, launchTimer; Button run; ulong before; bool dragging; Point anchor;
   Label TextAt(string text,int x,int y,int w,int h,int size,Color color){var l=new Label{Text=text,Location=new Point(x,y),Size=new Size(w,h),Font=new Font("Segoe UI",size),ForeColor=color,BackColor=Color.Transparent};Controls.Add(l);return l;}
   Button Btn(string text,int x,int y,int w,int h,Action action,bool primary=false){var b=new Button{Text=text,Location=new Point(x,y),Size=new Size(w,h),FlatStyle=FlatStyle.Flat,BackColor=primary?Accent:Card,ForeColor=primary?Bg:Ink,Font=new Font("Segoe UI",10),Cursor=Cursors.Hand};b.FlatAppearance.BorderSize=0;b.Click+=(s,e)=>action();Controls.Add(b);return b;}
   internal MainWindow(){
-    Text="SX Tarkov Ready";FormBorderStyle=FormBorderStyle.None;StartPosition=FormStartPosition.CenterScreen;ClientSize=new Size(780,520);BackColor=Bg;ForeColor=Ink;AutoScaleMode=AutoScaleMode.Dpi;Font=new Font("Segoe UI",10);
+    Text="SX Tarkov Ready 1.1";FormBorderStyle=FormBorderStyle.None;StartPosition=FormStartPosition.CenterScreen;ClientSize=new Size(780,520);BackColor=Bg;ForeColor=Ink;AutoScaleMode=AutoScaleMode.Dpi;Font=new Font("Segoe UI",10);
     try{Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);}catch{}
-    var header=TextAt("SX  /  TARKOV READY",22,13,580,40,20,Accent);
+    var header=TextAt("SX  /  TARKOV READY 1.1",22,13,580,40,20,Accent);
     header.MouseDown+=(s,e)=>{if(e.Button==MouseButtons.Left){dragging=true;anchor=e.Location;}};
     header.MouseMove+=(s,e)=>{if(dragging){Left+=e.X-anchor.X;Top+=e.Y-anchor.Y;}};
     header.MouseUp+=(s,e)=>dragging=false;header.MouseCaptureChanged+=(s,e)=>dragging=false;
@@ -72,28 +72,43 @@ sealed class MainWindow:Form {
     ram=TextAt("Память...",22,91,730,38,17,Ink);
     meter=new ProgressBar{Location=new Point(24,132),Size=new Size(732,12),Style=ProgressBarStyle.Continuous,Maximum=100};Controls.Add(meter);
     disk=TextAt("Поиск установки Steam...",22,152,737,58,10,Muted);
-    TextAt("Отметьте только ненужные открытые программы. Discord и Steam не закрываются.",22,213,737,30,10,Ink);
-    list=new CheckedListBox{Location=new Point(24,249),Size=new Size(732,140),CheckOnClick=true,BackColor=Card,ForeColor=Ink,BorderStyle=BorderStyle.None,Font=new Font("Segoe UI",10)};Controls.Add(list);
-    status=TextAt("Ничего не закрывается автоматически.",22,393,735,42,10,Muted);
+    TextAt("Автоматически найденные браузеры и музыкальные приложения. Сохраните работу заранее.",22,213,737,30,10,Ink);
+    list=new ListBox{Location=new Point(24,249),Size=new Size(732,140),SelectionMode=SelectionMode.None,BackColor=Card,ForeColor=Ink,BorderStyle=BorderStyle.None,Font=new Font("Segoe UI",10)};Controls.Add(list);
+    status=TextAt("Нажатие зелёной кнопки штатно закроет перечисленные приложения. Discord и Steam останутся.",22,393,735,42,10,Muted);
     Btn("Обновить список",24,449,140,44,RefreshApps);
-    Btn("Закрыть выбранные",175,449,171,44,CloseSelected);
+    Btn("Без подготовки",175,449,171,44,Launch);
     Btn("Дисп. задач",357,449,123,44,()=>{try{Process.Start(new ProcessStartInfo("taskmgr.exe"){UseShellExecute=true});}catch{}});
-    Btn("Запустить Tarkov в Steam",490,449,266,44,Launch,true);
+    run=Btn("Подготовить и запустить",490,449,266,44,AutoPrepare,true);
     RefreshApps();RefreshMemory();RefreshDisk();
-    timer=new Timer{Interval=1500};timer.Tick+=(s,e)=>RefreshMemory();timer.Start();FormClosed+=(s,e)=>timer.Dispose();
+    timer=new Timer{Interval=1500};timer.Tick+=(s,e)=>RefreshMemory();timer.Start();FormClosed+=(s,e)=>{timer.Dispose();if(launchTimer!=null)launchTimer.Dispose();};
   }
   void RefreshApps(){
-    var keep=list.CheckedItems.Cast<Core.App>().Select(a=>a.Name).ToList();list.Items.Clear();
-    foreach(var item in Core.Apps())list.Items.Add(item,keep.Contains(item.Name));
+    list.Items.Clear();
+    foreach(var item in Core.Apps())list.Items.Add(item);
     if(list.Items.Count==0)status.Text="Из списка безопасного закрытия открытых приложений ничего нет.";
   }
-  void RefreshMemory(){try{var m=Core.ReadMemory();ram.Text=String.Format("Свободно {0:0.0} ГБ / {1:0.0} ГБ  •  занято {2}%",Core.GB(m.Available),Core.GB(m.Total),m.Load);meter.Value=(int)Math.Min(100u,m.Load);if(before>0){double delta=(double)m.Available/1073741824d-(double)before/1073741824d;status.Text=String.Format("Изменение свободной RAM: {0:+0.00;-0.00;0.00} ГБ. Не гарантия ускорения.",delta);}}catch{ram.Text="Не удалось прочитать объём RAM.";}}
+  void RefreshMemory(){try{var m=Core.ReadMemory();ram.Text=String.Format("Свободно {0:0.0} ГБ / {1:0.0} ГБ  •  занято {2}%",Core.GB(m.Available),Core.GB(m.Total),m.Load);meter.Value=(int)Math.Min(100u,m.Load);if(before>0 && launchTimer==null){double delta=(double)m.Available/1073741824d-(double)before/1073741824d;status.Text=String.Format("Изменение свободной RAM: {0:+0.00;-0.00;0.00} ГБ. Не гарантия ускорения.",delta);}}catch{ram.Text="Не удалось прочитать объём RAM.";}}
   void RefreshDisk(){try{string game=Core.FindSteamGame();if(game==null){disk.Text="Установка Steam не найдена автоматически. Если игра уже установлена, её можно запустить кнопкой Steam.";return;}var d=new DriveInfo(Path.GetPathRoot(game));disk.Text=String.Format("Игра: диск {0} • свободно {1:0} ГБ. Проверьте, что это SSD, а файл подкачки Windows управляется системой.",d.Name,Core.GB((ulong)d.AvailableFreeSpace));}catch{disk.Text="Не удалось определить диск игры. Проверьте свободное место и наличие SSD вручную.";}}
-  void CloseSelected(){
-    var names=list.CheckedItems.Cast<Core.App>().Select(a=>a.Name).ToArray();
-    if(names.Length==0){status.Text="Сначала отметьте программы, которые можно закрыть.";return;}
-    if(MessageBox.Show("Запросить штатное закрытие окон:\n"+String.Join(", ",names)+"?\nСохраните работу. Незакрытые окна не будут завершаться принудительно.","SX Tarkov Ready",MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
-    try{before=Core.ReadMemory().Available;int count=Core.CloseChosen(names);status.Text="Запрошено закрытие окон: "+count+". Подтвердите сохранение данных при необходимости."; }catch(Exception e){status.Text="Ошибка: "+e.Message;}
+  void AutoPrepare(){
+    try{
+      if(Core.GameRunning()){status.Text="Tarkov уже запущен. Приложения не закрываю.";return;}
+      if(launchTimer!=null){launchTimer.Stop();launchTimer.Dispose();launchTimer=null;run.Text="Подготовить и запустить";status.Text="Запуск отменён. Уже закрытые приложения можно открыть заново.";return;}
+      var names=Core.Apps().Select(a=>a.Name).ToArray();
+      before=Core.ReadMemory().Available;
+      if(names.Length==0){Launch();return;}
+      // User explicitly initiates the clearly labeled one-click preparation.
+      int count=Core.CloseChosen(names);
+      int seconds=5;
+      run.Text="Отменить запуск";
+      status.Text="Штатное закрытие: "+count+" окон. Запуск через "+seconds+" сек. Незакрытые окна не завершаются принудительно.";
+      launchTimer=new Timer{Interval=1000};
+      launchTimer.Tick+=(s,e)=>{
+        seconds--;
+        if(seconds<=0){launchTimer.Stop();launchTimer.Dispose();launchTimer=null;run.Text="Подготовить и запустить";RefreshApps();Launch();}
+        else status.Text="Запуск через "+seconds+" сек. Можно отменить. Незакрытые окна не завершаются принудительно.";
+      };
+      launchTimer.Start();
+    }catch(Exception e){status.Text="Ошибка: "+e.Message;}
   }
   void Launch(){try{if(Core.GameRunning()){status.Text="Tarkov уже запущен. Вторую копию не запускаю.";return;}Process.Start(new ProcessStartInfo(Core.SteamUri){UseShellExecute=true});Close();}catch(Exception e){status.Text="Не удалось открыть Steam: "+e.Message;}}
 }

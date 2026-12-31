@@ -1,0 +1,35 @@
+name: Publish Windows EXE 1.1
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/release-windows.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile and self-test
+        shell: pwsh
+        run: |
+          $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+          & $csc /nologo /target:winexe /platform:anycpu /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /out:SX-Tarkov-Ready.exe SX-Tarkov-Ready.cs
+          if ($LASTEXITCODE -ne 0) { throw 'Compilation failed' }
+          $p = Start-Process -FilePath (Join-Path $PWD 'SX-Tarkov-Ready.exe') -ArgumentList '--selftest' -PassThru -Wait
+          if ($p.ExitCode -ne 0) { throw 'Self-test failed' }
+          Compress-Archive -Path SX-Tarkov-Ready.exe,SX-Tarkov-Ready.cs,README.md -DestinationPath SX-Tarkov-Ready-1.1-AUTO.zip
+          $files = 'SX-Tarkov-Ready.exe','SX-Tarkov-Ready-1.1-AUTO.zip'
+          $files | ForEach-Object { "$( (Get-FileHash -Algorithm SHA256 -LiteralPath $_).Hash.ToLowerInvariant() )  $_" } | Set-Content -Encoding ascii SHA256SUMS.txt
+      - name: Publish verified release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v1.1 SX-Tarkov-Ready.exe SX-Tarkov-Ready-1.1-AUTO.zip SHA256SUMS.txt --title 'SX Tarkov Ready 1.1 AUTO' --notes 'Portable Windows executable. Built from public source and self-tested. No Visual Studio required. Save browser work before preparing and launching Tarkov. Performance gains on the target PC have not been measured.' --target $env:GITHUB_SHA
+          if ($LASTEXITCODE -ne 0) { throw 'Release publication failed' }
